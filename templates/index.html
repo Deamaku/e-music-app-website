@@ -1,0 +1,198 @@
+<<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mobile Music Player</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; padding: 10px; background: #f2f2f2; }
+  h2 { text-align: center; color: #333; }
+  form { display: flex; justify-content: center; margin-bottom: 20px; }
+  input[type="file"] { flex: 1; }
+  button { padding: 10px 15px; margin: 5px; font-size: 16px; border: none; border-radius: 8px; background: #007bff; color: white; cursor: pointer; }
+  button:hover { background: #0056b3; }
+  #controls { display: flex; flex-wrap: wrap; justify-content: center; margin-bottom: 20px; }
+  #playlist-container { max-height: 300px; overflow-y: auto; background: white; border-radius: 10px; padding: 10px; }
+  #playlist li { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding: 5px; border-bottom: 1px solid #ddd; }
+  #playlist li button.playBtn { flex: 1; margin-right: 10px; background: #28a745; }
+  #playlist li button.playBtn.playing { background: #ffc107; color: #000; }
+  #playlist li a { text-decoration: none; color: #007bff; font-size: 14px; }
+  #playlist li a:hover { text-decoration: underline; }
+
+  /* Adjusted Remove button */
+  #playlist li button.remove {
+    background-color: #dc3545;
+    color: white;
+    border: none;
+    padding: 4px 8px;
+    font-size: 0.85rem;
+    height: 28px;
+    line-height: 1.5;
+    border-radius: 4px;
+    cursor: pointer;
+    vertical-align: middle;
+    margin-left: 10px;
+  }
+  #playlist li button.remove:hover {
+    background-color: #c82333;
+  }
+</style>
+</head>
+<body>
+
+<h2>My Music Player</h2>
+
+<!-- Upload songs -->
+<form method="POST" enctype="multipart/form-data">
+  <input type="file" name="songs" multiple accept=".mp3">
+  <button type="submit">Upload</button>
+</form>
+
+<!-- Player Controls -->
+<div id="controls">
+  <button onclick="prevSong()">⏮ Prev</button>
+  <button onclick="playPause()">⏯ Play/Pause</button>
+  <button onclick="nextSong()">⏭ Next</button>
+  <button onclick="toggleShuffle()">🔀 Shuffle</button>
+  <button onclick="toggleRepeatOne()">🔂 Repeat One</button>
+  <button onclick="toggleRepeatAll()">🔁 Repeat All</button>
+  <button onclick="clearAllSongs()">🗑 Clear All</button>
+</div>
+
+<!-- Audio Player -->
+<audio id="player" controls></audio>
+
+<!-- Playlist -->
+<div id="playlist-container">
+  <ul id="playlist">
+    {% for song in songs %}
+      <li>
+        <button class="playBtn" onclick="playSong('{{ url_for('uploaded_file', filename=song) }}', this)">
+          {{ song }}
+        </button>
+        <a href="{{ url_for('download_file', filename=song) }}" download>Download</a>
+        <button class="remove" onclick="removeSong('{{ song }}', this.parentElement)">❌ Remove</button>
+      </li>
+    {% endfor %}
+  </ul>
+</div>
+
+<script>
+let player = document.getElementById("player");
+let currentIndex = 0;
+let playlist = [];
+let originalPlaylist = [];
+let shuffle = false;
+let repeatOne = false;
+let repeatAll = true;
+
+// ---------------- Play a specific song ----------------
+function playSong(url, btn) {
+  player.src = url;
+  player.play();
+  currentIndex = playlist.indexOf(url);
+  document.querySelectorAll("#playlist li button.playBtn").forEach(b => b.classList.remove("playing"));
+  if(btn) btn.classList.add("playing");
+}
+
+// ---------------- Play/Pause ----------------
+function playPause() {
+  if (!player.src && playlist.length > 0) {
+    playSong(playlist[currentIndex], document.querySelectorAll("#playlist li button.playBtn")[currentIndex]);
+  } else {
+    if (player.paused) player.play();
+    else player.pause();
+  }
+}
+
+// ---------------- Previous Song ----------------
+function prevSong() {
+  if (playlist.length > 0) {
+    currentIndex = (currentIndex - 1 + playlist.length) % playlist.length;
+    playSong(playlist[currentIndex], document.querySelectorAll("#playlist li button.playBtn")[currentIndex]);
+  }
+}
+
+// ---------------- Next Song ----------------
+function nextSong() {
+  if (playlist.length > 0) {
+    currentIndex = (currentIndex + 1) % playlist.length;
+    playSong(playlist[currentIndex], document.querySelectorAll("#playlist li button.playBtn")[currentIndex]);
+  }
+}
+
+// ---------------- Shuffle ----------------
+function toggleShuffle() {
+  shuffle = !shuffle;
+  if (shuffle) {
+    playlist = playlist.map(v => ({v, sort: Math.random()})).sort((a,b) => a.sort-b.sort).map(o => o.v);
+  } else {
+    playlist = [...originalPlaylist];
+  }
+  currentIndex = 0;
+}
+
+// ---------------- Repeat ----------------
+function toggleRepeatOne(){ repeatOne=!repeatOne; if(repeatOne) repeatAll=false; }
+function toggleRepeatAll(){ repeatAll=!repeatAll; if(repeatAll) repeatOne=false; }
+
+player.addEventListener("ended", ()=>{
+  if(repeatOne) player.play();
+  else if(repeatAll) nextSong();
+});
+
+// ---------------- Remove Song ----------------
+function removeSong(filename, liElement){
+  if(!confirm("Are you sure you want to delete " + filename + "?")) return;
+
+  if(player.src.includes(filename)){
+      player.pause();
+      player.src = "";
+      currentIndex = 0;
+      document.querySelectorAll("#playlist li button.playBtn").forEach(b => b.classList.remove("playing"));
+  }
+
+  fetch("/delete/" + filename, {method:"POST"})
+    .then(res=>res.json())
+    .then(data=>{
+      if(data.success){
+        let fileUrl = "/uploads/" + filename;
+        playlist = playlist.filter(url => url !== fileUrl);
+        originalPlaylist = originalPlaylist.filter(url => url !== fileUrl);
+        liElement.remove();
+      } else { alert("Error: "+data.message); }
+    });
+}
+
+// ---------------- Clear All Songs ----------------
+function clearAllSongs() {
+  if(!confirm("Are you sure you want to delete ALL songs?")) return;
+
+  player.pause();
+  player.src = "";
+  currentIndex = 0;
+  document.querySelectorAll("#playlist li button.playBtn").forEach(b => b.classList.remove("playing"));
+
+  let allLi = document.querySelectorAll("#playlist li");
+  allLi.forEach(li => {
+    let filename = li.querySelector(".playBtn").innerText;
+    fetch("/delete/" + filename, {method:"POST"});
+    li.remove();
+  });
+
+  playlist = [];
+  originalPlaylist = [];
+}
+
+// ---------------- Initialize Playlist ----------------
+window.onload = function(){
+  let buttons = document.querySelectorAll("#playlist li button.playBtn");
+  playlist = Array.from(buttons)
+                  .map(btn => btn.getAttribute("onclick").match(/'(.*?)'/)[1])
+                  .filter((v,i,a) => a.indexOf(v) === i);
+  originalPlaylist = [...playlist];
+};
+</script>
+
+</body>
+</html>
